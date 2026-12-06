@@ -32,6 +32,7 @@ nearly all-or-nothing around Gc ~ 1.1-1.3 G0, so Gc matters more than any geomet
 fraction within 0.04) and the plateau agrees between n=12 and n=16 meshes. Set `gc_bed_jm2` (J/m^2) from a coupon: lift a 100 mm plate, then
 solve Gc so the model reproduces the measured corner lift. Assumptions: corner-first diamond debond path, released nodes slide in xy but stay
 supported until the end, no creep/peel rate effects, L/h clamped to 5..20.
+OrcaSlicer cross-check (`ref/orca_crosscheck.py`): Orca's per-material `thermal_length` (MaterialType.cpp) ranks with our debond drive G0 = E*h*eps^2 (Spearman +0.71, 7 materials; only +0.53 against strain alone, the gap is TPU's low E) and its auto-brim width ranks with our corner lift (+0.4..0.6, best near Gc ~ 50 J/m^2). Orca's values are round-number heuristics, so this checks order only. Note G0 is 15-1000 J/m^2 here, so a Gc of a few J/m^2 debonds everything.
 
 ## Service loads (`service_response`)
 Finished part at temperature: deflection under a tip/centre load with E(T) and creep, utilisation against sigma_y(T), thermal bow for a through-depth

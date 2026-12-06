@@ -33,6 +33,13 @@ fraction within 0.04) and the plateau agrees between n=12 and n=16 meshes. Set `
 solve Gc so the model reproduces the measured corner lift. Assumptions: corner-first diamond debond path, released nodes slide in xy but stay
 supported until the end, no creep/peel rate effects, L/h clamped to 5..20.
 
+## Service loads (`service_response`)
+Finished part at temperature: deflection under a tip/centre load with E(T) and creep, utilisation against sigma_y(T), thermal bow for a through-depth
+gradient (alpha*grad*L^2/2d), and the force/stress if both ends are held while heating. CalculiX checks the mechanics (held-end force within 2 %, thermal
+bow within 3 % for shell + infill sections, ref/service_ref.py). It cannot check the material laws: E(T) is a logistic drop at Tg with a floor, strength follows
+E^0.7, creep is E(t) = E(T)*(t/1 h)^-n with n growing toward Tg. All DEDOTTO: measure E and the 1 h / 100 h deflection at the service temperature on
+a coupon and scale with `k_creep`. Not covered: local stress concentrations, buckling, anisotropy of infill pattern, humidity (PA), plugin UI (API only).
+
 ## License
 
 GNU AGPL-3.0-or-later. See [LICENSE](LICENSE).

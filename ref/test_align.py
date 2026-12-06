@@ -35,3 +35,14 @@ for a_, b_ in list(zip(rows, rows[1:]))[1:-1]:   # skip the mesh-singular corner
     fe = b_["A"] / 150 ** 2
     assert abs(b_["lift"] / l0 - model._interp(fe, [0] + model._DB_FEND, pm)) < 0.04, f"lift fraction at f={fe:.3f}"
 print("ok debond table: out-of-sample L/h=15 CalculiX run")
+
+# service: held-end thermal force and thermal bow of the shell+core beam vs CalculiX
+import service_ref
+from model import _section_fraction
+for cr in (1.0, 0.2):
+    f = service_ref.held_end_force(core_ratio=cr, name=f"sh{cr}")
+    m = 2000 * 60e-6 * 40 * 400 * _section_fraction(20, 20, 2, 2, cr, 1.0)
+    assert abs(m / f - 1) < 0.02, f"held-end force core {cr}: model {m:.1f} vs ccx {f:.1f}"
+    bw = abs(service_ref.thermal_bow(core_ratio=cr, name=f"sb{cr}")); mb = 60e-6 * 20 / 20 * 200 ** 2 / 2
+    assert abs(mb / bw - 1) < 0.03, f"thermal bow core {cr}: model {mb:.4f} vs ccx {bw:.4f}"
+    print(f"ok service core {cr}: force {m/f-1:+.1%}, bow {mb/bw-1:+.1%}")

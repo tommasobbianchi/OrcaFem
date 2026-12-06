@@ -165,3 +165,46 @@ def beam_response(width, depth, length, wall_t, infill_pct, e_mpa, sigma_y, *, l
     shear = length if load == "cantilever" else length / 4
     stiff = 1.0 / (1.0 / k + shear / ga)
     return {"EI_nmm2": ei, "yield_force_n": p_y, "stiffness_n_per_mm": stiff, "deflection_at_yield_mm": p_y / stiff}
+
+# Service-temperature behaviour: (modulus floor above Tg as a fraction of E at 23 C, Tg transition half-width K, creep exponent at 23 C).
+# DEDOTTO material inputs: CalculiX cannot check them, coupons at temperature must (README, calibration).
+SERVICE_DB = {
+    "PLA": (0.03, 4.0, 0.04), "PETG": (0.03, 4.0, 0.04), "ABS": (0.02, 4.0, 0.04), "ASA": (0.02, 4.0, 0.04),
+    "PC": (0.02, 5.0, 0.03), "PA6": (0.12, 10.0, 0.05), "PA-CF": (0.35, 12.0, 0.03), "TPU": (0.30, 15.0, 0.10),
+}
+
+
+def modulus_ratio(key, temp_c):
+    """E(T)/E(23 C): logistic drop centred on Tg (floor = rubbery/crystalline plateau)."""
+    floor, w, _ = SERVICE_DB[key]; tg = POLYMER_DB[key]["tg"]
+    f = lambda t: floor + (1 - floor) / (1 + math.exp((t - tg) / w))
+    return f(temp_c) / f(23.0)
+
+
+def service_response(filament_type, temp_c, *, width, depth, length, wall_t, infill_pct, load_n=0.0, load="cantilever",
+                     hours=0.0, grad_k=0.0, dt_from_c=23.0, calibration=None, infill_exp=1.0, alpha=None):
+    """Finished beam at service temperature: deflection under load_n (elastic E(T), then creep E(t)=E(T)*(t/1h)^-n), utilisation vs sigma_y(T),
+    thermal bow for a linear through-depth gradient grad_k (K, hot face minus cold face), and the force/stress if both ends are held
+    while heating from dt_from_c. Beam mechanics aligned with CalculiX (ref/test_align.py); E(T), sigma_y(T) and creep are material inputs."""
+    key = match_profile(filament_type)
+    if key is None: return {"matched": False, "risk": "UNKNOWN MATERIAL"}
+    cal = {"k_creep": 1.0, **(calibration or {})}
+    m = POLYMER_DB[key]; r = modulus_ratio(key, temp_c)
+    e_t, sig_t = m["e_xy"] * r, m["sig_xy"] * r ** 0.7
+    n_c = SERVICE_DB[key][2] * cal["k_creep"] * (1 + 2 * max(0.0, min(1.0, (temp_c - 23) / max(1.0, m["tg"] - 23))))
+    creep = max(hours, 1.0) ** n_c if hours > 0 else 1.0
+    b = beam_response(width, depth, length, wall_t, infill_pct, e_t, sig_t, load=load, infill_exp=infill_exp)
+    defl = load_n / b["stiffness_n_per_mm"] * creep
+    a = alpha if alpha is not None else m["alpha"]
+    kap = a * grad_k / depth
+    bow = kap * length ** 2 / (2 if load == "cantilever" else 8)
+    rho = (max(0.0, min(100.0, infill_pct)) / 100.0) ** infill_exp
+    area = width * depth * _section_fraction(width, depth, wall_t, wall_t, rho, 1.0)
+    sig_th = e_t * a * (temp_c - dt_from_c)   # held-end thermal stress, secant modulus at service temperature
+    util = (load_n / b["yield_force_n"]) if b["yield_force_n"] > 0 else float("inf")
+    return {"matched": True, "polymer": key, "e_service_mpa": round(e_t, 1), "yield_service_mpa": round(sig_t, 1),
+            "modulus_ratio": round(r, 3), "stiffness_n_per_mm": round(b["stiffness_n_per_mm"], 2),
+            "deflection_mm": round(defl, 3), "creep_factor": round(creep, 3), "load_utilisation": round(util, 3),
+            "thermal_bow_mm": round(bow, 3), "held_end_stress_mpa": round(sig_th, 2), "held_end_force_n": round(sig_th * area, 1),
+            "risk": "HIGH" if util > 1 or abs(sig_th) > sig_t else "MODERATE" if util > 0.5 or abs(sig_th) > 0.5 * sig_t else "LOW",
+            "uncertainty": {"deflection_x": 1.3 if hours <= 0 and temp_c < m["tg"] - 15 else 2.0}}

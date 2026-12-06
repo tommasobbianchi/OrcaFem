@@ -56,5 +56,19 @@ def test_beam():
     assert lo["EI_nmm2"] < hi["EI_nmm2"] < solid["EI_nmm2"], "EI monotonic in infill"
     assert b(20, 20, 200, 2, 20, 2000, 40, load="ss3pt")["yield_force_n"] > b(20, 20, 200, 2, 20, 2000, 40)["yield_force_n"], "ss3pt carries more than cantilever of same span"
 
+def test_service():
+    from model import service_response as sv, modulus_ratio
+    kw = dict(width=20, depth=20, length=200, wall_t=2, infill_pct=20, load_n=10)
+    cold, warm, hot = (sv("PLA", T, **kw) for T in (23, 50, 75))
+    assert cold["deflection_mm"] < warm["deflection_mm"] < hot["deflection_mm"], f"hotter must deflect more: {cold['deflection_mm']}, {warm['deflection_mm']}, {hot['deflection_mm']}"
+    assert abs(modulus_ratio("PLA", 23) - 1) < 1e-9 and hot["modulus_ratio"] < 0.1, f"PLA far above Tg must lose most stiffness, got {hot['modulus_ratio']}"
+    assert sv("PLA", 40, hours=1000, **kw)["deflection_mm"] > sv("PLA", 40, hours=1, **kw)["deflection_mm"], "creep must add deflection"
+    assert sv("PLA", 40, **kw)["creep_factor"] == 1.0, "no hours, no creep"
+    assert sv("XYZ", 40, **kw)["matched"] is False, "unknown material must refuse"
+    assert sv("PETG", 23, grad_k=0, **kw)["held_end_stress_mpa"] == 0 and sv("PETG", 63, **kw)["held_end_stress_mpa"] > 0, "held-end stress needs a temperature rise"
+    b = sv("PETG", 23, grad_k=20, **kw)["thermal_bow_mm"]
+    assert abs(b - 60e-6 * 20 / 20 * 200 ** 2 / 2) < 0.01, f"thermal bow should be alpha*grad*L^2/(2d), got {b}"
+
 if __name__ == "__main__":
+    test_service(); print("ok service")
     test_beam(); print("ok beam")

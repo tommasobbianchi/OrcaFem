@@ -29,3 +29,7 @@ Open: bed adhesion. With a fully bonded bed the total peel force is mesh-stable 
 the corners at tens of MPa, so real parts debond progressively: needs a cohesive/energy-release model and measured adhesion energy (coupons).
 Also open: E(T) near Tg, creep, infill-pattern anisotropy, the T_env_eff bed heuristic (thermal input, not checkable in CalculiX).
 The warp law is fitted in-sample on 14 converged cases (L 50-200 mm, h 5-40 mm); thin bonded plates did not converge (snap-through).
+
+## License
+
+GNU AGPL-3.0-or-later. See [LICENSE](LICENSE).

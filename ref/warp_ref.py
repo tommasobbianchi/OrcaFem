@@ -1,11 +1,11 @@
 """Layer-by-layer warping reference in CalculiX (quarter plate, symmetry planes x=0,y=0).
 Each layer group is ADDed stress-free at T_b (thermal zero), then cooled to T_eff while earlier layers are already at T_eff.
 Bed phase: bottom nodes bonded (ux,uy,uz=0). Final step: bed released, only symmetry + one z node held. Returns corner lift (mm)."""
-import numpy as np, sys
+import numpy as np, sys, re, pathlib
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
 import ccx
 
-def warp(L, h, nl, E, alpha, Tb, Teff, nu=0.35, nxy=16, bonded=True, etype="C3D8I", workdir="/tmp/claude-1000/s/719452057895/scratchpad/ccx", name="warp"):
+def warp(L, h, nl, E, alpha, Tb, Teff, nu=0.35, nxy=16, bonded=True, released=None, etype="C3D8I", workdir="/tmp/claude-1000/s/719452057895/scratchpad/ccx", name="warp"):
     half = L / 2
     nodes, el = ccx.box(nxy, nxy, nl, half, half, h)
     nid_layer = lambda k: np.unique(el[k * nxy * nxy:(k + 1) * nxy * nxy].ravel())
@@ -25,21 +25,35 @@ def warp(L, h, nl, E, alpha, Tb, Teff, nu=0.35, nxy=16, bonded=True, etype="C3D8
             f"*NSET, NSET=PIN\n{bot[0]+1}", f"*NSET, NSET=CORNER\n{corner+1}",
             "*INITIAL CONDITIONS, TYPE=TEMPERATURE", f"NALL, {Tb}"]
     sym = ["XS, 1, 1", "YS, 2, 2"]
+    if released is not None:   # partial debond: BOT nodes in `released` carry no bed constraint at all, the rest stay bonded
+        keep = np.setdiff1d(bot, np.asarray(released, dtype=int))
+        inp += ([f"*NSET, NSET=BONDED\n{ccx.ids(keep)}"] if len(keep) else []) + [ f"*NSET, NSET=CORNERB\n{int(np.argmin(np.abs(nodes[:, 0] - half) + np.abs(nodes[:, 1] - half) + nodes[:, 2])) + 1}"]
     bed = ["BOT, 1, 3"] if bonded else ["BOT, 3, 3"]
+    if released is not None:   # released nodes slide in xy but stay supported in z during the build, bonded nodes hold all three; the final step frees released z
+        bed = (["BONDED, 1, 3"] if len(keep) else []) + [f"RELN, 3, 3"]
+        inp += [f"*NSET, NSET=RELN\n{ccx.ids(np.asarray(released, dtype=int))}"]
     for k in range(nl):
         inp += ["*STEP, NLGEOM", "*STATIC"]
         if k == 0:
             inp += ["*BOUNDARY"] + sym + bed
+            if released is not None: inp += ["*EL PRINT, ELSET=ALL, TOTALS=ONLY", "ENER"]   # ccx wants energy requests in step 1; printed every increment, last one is read
             # remove not-yet-active layers in first step
             inp += ["*MODEL CHANGE, TYPE=ELEMENT, REMOVE"] + [f"L{j+1}" for j in range(1, nl)]
         else:
             inp += ["*MODEL CHANGE, TYPE=ELEMENT, ADD", f"L{k+1}"]
         inp += ["*TEMPERATURE", f"NALL, {Tb}"] + [f"N{j+1}, {Teff}" for j in range(k)] + ([f"F{k}, {Tb}"] if k else []) + ["*END STEP"]   # deposit: new layer hot incl. its contact face
         inp += ["*STEP, NLGEOM", "*STATIC", "*TEMPERATURE", f"NALL, {Tb}"] + [f"N{j+1}, {Teff}" for j in range(k + 1)]
-        if k == nl - 1: inp += ["*NODE PRINT, NSET=BOT", "RF"]   # bed reactions just before release
+        if k == nl - 1 and released is None: inp += ["*NODE PRINT, NSET=BOT", "RF"]   # bed reactions just before release
         inp += ["*END STEP"]  # cool
-    inp += ["*STEP, NLGEOM", "*STATIC", "*BOUNDARY, OP=NEW"] + sym + ["PIN, 3, 3", "*NODE PRINT, NSET=CORNER", "U", "*END STEP"]
+    inp += ["*STEP, NLGEOM", "*STATIC", "*BOUNDARY, OP=NEW"] + sym + (["BONDED, 1, 3"] if released is not None and len(keep) else []) + ["PIN, 3, 3", "*NODE PRINT, NSET=" + ("CORNERB" if released is not None else "CORNER"), "U", "*END STEP"]
     dat = ccx.run("\n".join(inp) + "\n", name, workdir)
+    if released is not None:   # partial-debond result: bottom-corner lift and total elastic energy of the final state
+        r = ccx.parse_dat(dat); cb = [n for n in (int(np.argmin(np.abs(nodes[:, 0] - half) + np.abs(nodes[:, 1] - half) + nodes[:, 2])) + 1,)][0]
+        u = [v for (k, t), v in r.items() if k == "U"][-1][cb][2]
+        blk = pathlib.Path(dat).read_text().split("internal energy density")[-1].split("displacements")[0].splitlines()[1:]
+        dens = [float(l.split()[2]) for l in blk if len(l.split()) == 3]
+        vol = 4 * (half / nxy) ** 2 * (h / nl) / 8   # quarter model x4; 8 integration points per element, uniform mesh
+        return u, vol * sum(dens)
     r = ccx.parse_dat(dat)
     u = next(v for (k, t), v in r.items() if k == "U")
     rf = next((v for (k, t), v in r.items() if k == "RF"), None)

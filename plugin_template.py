@@ -22,7 +22,7 @@ import re
 import orca
 
 TARGET_ARCH = "@@ARCH@@"
-CONFIG_KEYS = ("k_strength", "k_z_bond", "k_warp")
+CONFIG_KEYS = ("k_strength", "k_z_bond", "k_warp", "gc_bed_jm2")   # gc_bed_jm2 <= 0: bed adhesion not modelled (unadhered upper bound)
 
 # @@MODEL@@
 
@@ -105,6 +105,7 @@ def inspect_active_plate(cfg=None) -> dict:
     if not s["filament_type"] or s["nozzle_temp"] is None:
         return {"matched": False, "polymer": s["filament_type"] or "", "risk": "FILAMENT SETTINGS MISSING", "target_arch": TARGET_ARCH}
     cal = {k: float(cfg[k]) for k in CONFIG_KEYS if k in cfg}
+    if cal.get("gc_bed_jm2", 0) <= 0: cal.pop("gc_bed_jm2", None)
     results, tris = [], 0
     for obj in objects:
         g = _object_geometry(obj)
@@ -193,7 +194,7 @@ class OrcaFEMPageCapability(orca.pages.PagesPluginCapabilityBase):
 class OrcaFEMQuickAnalysisCapability(orca.script.ScriptPluginCapabilityBase):
     def get_name(self) -> str: return "Analyze Build Plate Strength and Warping"
     def get_default_config(self) -> dict:
-        return {"warn_warping_threshold_mm": 1.0, "min_z_bond_pct": 60.0, "k_strength": 1.0, "k_z_bond": 1.0, "k_warp": 1.0}
+        return {"warn_warping_threshold_mm": 1.0, "min_z_bond_pct": 60.0, "k_strength": 1.0, "k_z_bond": 1.0, "k_warp": 1.0, "gc_bed_jm2": 0.0}
     def execute(self):
         try: cfg = {**self.get_default_config(), **json.loads(self.get_config() or "{}")}
         except Exception: cfg = self.get_default_config()

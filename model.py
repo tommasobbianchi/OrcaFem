@@ -50,6 +50,37 @@ def warp_lift_mm(eps, dim_x, dim_y, dim_z):
     lin = 0.67 * eps * le2 / dim_z * (1 + 0.45 * (dim_z / math.sqrt(le2)) ** 3)
     return lin / (1 + 0.0533 * (lin / dim_z) ** 1.7)
 
+# Bed debond (CalculiX, ref/sweep_debond.jsonl, n=12 hex mesh; an n=16 run agrees on the plateau within 3 pct): bonded centre, corner-first diamond debond, fixed eigenstrain.
+# G/G0 = energy release rate -dU/dA over G0 = E*h*eps^2, at area fraction _DB_FMID; phi = corner lift / unadhered lift at _DB_FEND. Keys: L/h.
+# The corner value (first entry) is a mesh-dependent singularity; the 0.1-0.8 plateau (~1.1-1.4) is what sets the arrest.
+_DB_FMID = [0.012, 0.047, 0.109, 0.2, 0.318, 0.462, 0.613, 0.745, 0.849, 0.925, 0.974, 0.996]
+_DB_FEND = [0.023, 0.071, 0.148, 0.252, 0.384, 0.54, 0.686, 0.804, 0.894, 0.957, 0.991, 1.0]
+_DB = {5: ([3.27, 1.93, 1.56, 1.34, 1.16, 1.16, 0.94, 0.74, 0.56, 0.32, 0.1, 0.01], [0.194, 0.264, 0.344, 0.433, 0.524, 0.615, 0.717, 0.827, 0.922, 0.982, 1.0, 1.0]), 6: ([2.56, 1.63, 1.38, 1.22, 1.08, 1.07, 0.97, 0.84, 0.65, 0.38, 0.11, 0.0], [0.146, 0.212, 0.293, 0.385, 0.483, 0.578, 0.684, 0.802, 0.909, 0.978, 1.0, 1.0]), 10: ([2.11, 1.5, 1.32, 1.23, 1.14, 1.1, 1.13, 1.2, 1.06, 0.72, 0.27, 0.0], [0.082, 0.138, 0.21, 0.297, 0.396, 0.496, 0.602, 0.734, 0.865, 0.96, 0.998, 1.0]), 20: ([1.78, 1.37, 1.25, 1.19, 1.15, 1.09, 1.25, 1.45, 1.33, 0.96, 0.45, 0.0], [0.051, 0.102, 0.171, 0.258, 0.362, 0.475, 0.594, 0.74, 0.871, 0.957, 0.997, 1.0])}
+
+
+def _interp(x, xs, ys):
+    if x <= xs[0]: return ys[0]
+    for i in range(1, len(xs)):
+        if x <= xs[i]: return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1])
+    return ys[-1]
+
+
+def debond_fraction(gc_over_g0, l_over_h):
+    """(debonded area fraction, corner-lift fraction of the unadhered value) at which the debond front arrests, i.e. where the CalculiX
+    energy release rate first falls to Gc. L/h outside 5..20 is clamped (extrapolation untested). Gc above the corner peak -> (0, 0)."""
+    r = min(max(l_over_h, 5.0), 20.0)
+    ks = sorted(_DB); lo = max(k for k in ks if k <= r); hi = min(k for k in ks if k >= r)
+    t = 0.0 if hi == lo else (math.log(r) - math.log(lo)) / (math.log(hi) - math.log(lo))
+    g = [a + t * (b - a) for a, b in zip(_DB[lo][0], _DB[hi][0])]
+    ph = [0.0] + [a + t * (b - a) for a, b in zip(_DB[lo][1], _DB[hi][1])]
+    fe = [0.0] + _DB_FEND
+    if gc_over_g0 >= g[0]: return 0.0, 0.0
+    for i in range(1, len(g)):
+        if g[i] <= gc_over_g0:   # crossing between mid-points i-1 and i: arrest area interpolated, lift read from the end-of-interval table
+            f = _DB_FMID[i - 1] + (_DB_FMID[i] - _DB_FMID[i - 1]) * (g[i - 1] - gc_over_g0) / (g[i - 1] - g[i])
+            return f, _interp(f, fe, ph)
+    return 1.0, 1.0
+
 
 def _section_fraction(a, b, t_a, t_b, rho_core, n):
     """Solid fraction of an a x b section: shell thickness t_a/t_b on the sides, infill rho^n inside."""
@@ -62,7 +93,7 @@ def compute_thermo_structural_metrics(
     dim_x, dim_y, dim_z, *, line_width=0.45, top_layers=4, fan_pct=50.0,
     part_volume_mm3=None, calibration=None, infill_exp=1.0,
 ):
-    cal = {"k_strength": 1.0, "k_z_bond": 1.0, "k_warp": 1.0, **(calibration or {})}
+    cal = {"k_strength": 1.0, "k_z_bond": 1.0, "k_warp": 1.0, "gc_bed_jm2": None, **(calibration or {})}
     key = match_profile(filament_type)
     dims = {"X": round(dim_x, 2), "Y": round(dim_y, 2), "Z": round(dim_z, 2)}
     if key is None:
@@ -95,6 +126,12 @@ def compute_thermo_structural_metrics(
     t_eff = t_env + 0.3 * (bed_temp - t_env)
     eps = m["alpha"] * max(0.0, m["tb"] - t_eff)
     warp = cal["k_warp"] * warp_lift_mm(eps, dim_x, dim_y, dim_z)
+    basis, debond = "unadhered upper bound (CalculiX-aligned)", None
+    if cal["gc_bed_jm2"] is not None:   # bed adhesion energy (coupon-measured, J/m^2 = 1e-3 N/mm) limits the debond
+        g0 = m["e_xy"] * dim_z * eps ** 2   # MPa*mm = N/mm
+        f, phi = debond_fraction(cal["gc_bed_jm2"] / 1000.0 / g0 if g0 > 0 else 0.0, math.sqrt((dim_x ** 2 + dim_y ** 2) / 2) / dim_z)
+        warp *= phi; debond = round(f, 3)
+        basis = "bed-adhesion limited (CalculiX energy release, corner-first debond)"
 
     risk = "LOW (Optimal)"
     if warp > 1.2 or eta < 0.55:
@@ -108,10 +145,10 @@ def compute_thermo_structural_metrics(
         "eff_yield_mpa": round(min(yield_xy, yield_z), 1),
         "load_capacity_z_n": round(force_z), "load_capacity_xy_n": round(force_xy),
         "eff_modulus_mpa": round(e_z * f_z, 1),
-        "warping_curl_mm": round(warp, 2), "warp_basis": "unadhered upper bound (CalculiX-aligned)", "max_service_temp_c": m["hdt"],
+        "warping_curl_mm": round(warp, 2), "warp_basis": basis, "debonded_fraction": debond, "max_service_temp_c": m["hdt"],
         "risk": risk, "dimensions_mm": dims,
         "uncertainty": {"strength_x": 1.0 if cal["k_strength"] != 1.0 else 1.6, "warp_x": 1.3 if cal["k_warp"] != 1.0 else 1.5},
-        "calibrated": cal != {"k_strength": 1.0, "k_z_bond": 1.0, "k_warp": 1.0},
+        "calibrated": cal != {"k_strength": 1.0, "k_z_bond": 1.0, "k_warp": 1.0, "gc_bed_jm2": None},
     }
 
 

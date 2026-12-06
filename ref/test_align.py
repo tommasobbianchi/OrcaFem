@@ -19,3 +19,19 @@ assert len(free) >= 12, f"need the free-bed sweep, got {len(free)} rows"
 worst = max(abs(warp_lift_mm(r["alpha"] * r["dT"], r["L"], r["L"], r["h"]) / r["lift"] - 1) for r in free)
 assert worst < 0.06, f"warp law vs CalculiX worst deviation {worst:.1%} over {len(free)} cases"
 print(f"ok warp law: {len(free)} CalculiX cases, worst deviation {worst:.1%}")
+
+# debond: out-of-sample CalculiX run at L/h=15 (table spans L/h 5, 6, 10, 20); energy release G/G0 within 0.10 absolute, lift fraction within 0.04
+import sys, math
+sys.path.insert(0, str(pathlib.Path(__file__).parent)); sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+import sweep_debond, model
+rows = sweep_debond.run(150, 10, n=12)
+g0 = sweep_debond.E * 10 * (sweep_debond.ALPHA * (sweep_debond.TB - sweep_debond.TE)) ** 2
+t = (math.log(15) - math.log(10)) / (math.log(20) - math.log(10)); l0 = rows[-1]["lift"]
+gm = [x + t * (y - x) for x, y in zip(model._DB[10][0], model._DB[20][0])]
+pm = [0] + [x + t * (y - x) for x, y in zip(model._DB[10][1], model._DB[20][1])]
+for a_, b_ in list(zip(rows, rows[1:]))[1:-1]:   # skip the mesh-singular corner interval and the fully free end
+    g = -(b_["U"] - a_["U"]) / (b_["A"] - a_["A"]) / g0; f = (a_["A"] + b_["A"]) / 2 / 150 ** 2
+    assert abs(g - model._interp(f, model._DB_FMID, gm)) < 0.10, f"G/G0 at f={f:.3f}: ccx {g:.3f} vs table {model._interp(f, model._DB_FMID, gm):.3f}"
+    fe = b_["A"] / 150 ** 2
+    assert abs(b_["lift"] / l0 - model._interp(fe, [0] + model._DB_FEND, pm)) < 0.04, f"lift fraction at f={fe:.3f}"
+print("ok debond table: out-of-sample L/h=15 CalculiX run")

@@ -34,6 +34,14 @@ def test():
     assert run("PA6",270,80,0)["warping_curl_mm"] > run("PETG",245,80,0)["warping_curl_mm"], "nylon warps more than PETG"
     # calibration knob
     assert run(calibration={"k_warp":2})["warping_curl_mm"] > run()["warping_curl_mm"], "k_warp scales"
+    free = run()["warping_curl_mm"]
+    lo, mid, hi = (run(calibration={"gc_bed_jm2": g}) for g in (1, 800, 1e6))
+    assert lo["warping_curl_mm"] == free and lo["debonded_fraction"] == 1.0, f"negligible adhesion must equal unadhered, got {lo}"
+    assert hi["warping_curl_mm"] == 0 and hi["debonded_fraction"] == 0, f"huge adhesion must hold the part, got {hi}"
+    assert 0 < mid["warping_curl_mm"] < free, f"mid adhesion must reduce but not remove warp: {mid['warping_curl_mm']} vs {free}"
+    gcs = [run(calibration={"gc_bed_jm2": g})["warping_curl_mm"] for g in (100, 300, 600, 900, 1200, 2000)]
+    assert gcs == sorted(gcs, reverse=True), f"more adhesion must not warp more: {gcs}"
+    assert run()["debonded_fraction"] is None and "unadhered" in run()["warp_basis"], "default basis is the unadhered bound"
     assert run(calibration={"k_strength":1.2})["calibrated"] is True and run()["calibrated"] is False
 
 if __name__ == "__main__":

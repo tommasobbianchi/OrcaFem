@@ -25,10 +25,13 @@ Ignores stress concentrations, infill pattern, layer time/reheating, moisture, p
 `python3 ref/tension_check.py` (pipeline vs closed form), `python3 ref/test_ref.py` (layer activation vs Timoshenko bimorph, 2 %),
 `python3 ref/test_align.py` (estimator vs CalculiX: bending, warp law over `sweep_warp.jsonl`).
 Reference model: hex C3D8I, `*MODEL CHANGE` layer activation (needs `*STEP, NLGEOM`; `*ELSET, GENERATE` crashes ccx 2.21 with it).
-Open: bed adhesion. With a fully bonded bed the total peel force is mesh-stable (~33 kN for 100x100x10 mm, eps 7.2e-3) but concentrated at
-the corners at tens of MPa, so real parts debond progressively: needs a cohesive/energy-release model and measured adhesion energy (coupons).
-Also open: E(T) near Tg, creep, infill-pattern anisotropy, the T_env_eff bed heuristic (thermal input, not checkable in CalculiX).
-The warp law is fitted in-sample on 14 converged cases (L 50-200 mm, h 5-40 mm); thin bonded plates did not converge (snap-through).
+Bed adhesion (`gc_bed_jm2`, off by default). Energy-release model: the part is bonded at the centre and debonds corner-first while the energy
+release rate G = -dU/dA (fixed eigenstrain) exceeds the adhesion energy Gc. CalculiX gives G/G0 (G0 = E*h*eps^2) over debonded area for L/h = 5, 6, 10, 20
+(`ref/sweep_debond.py`): a corner peak (1.8-3.3, mesh-singular) then a plateau of 1.1-1.4 until ~90 % of the area is released. Consequence: warping is
+nearly all-or-nothing around Gc ~ 1.1-1.3 G0, so Gc matters more than any geometry factor. The table checks out of sample (L/h = 15: G within 0.10, lift
+fraction within 0.04) and the plateau agrees between n=12 and n=16 meshes. Set `gc_bed_jm2` (J/m^2) from a coupon: lift a 100 mm plate, then
+solve Gc so the model reproduces the measured corner lift. Assumptions: corner-first diamond debond path, released nodes slide in xy but stay
+supported until the end, no creep/peel rate effects, L/h clamped to 5..20.
 
 ## License
 
